@@ -1,0 +1,54 @@
+name: Retrieve NTS show data
+
+on:
+  workflow_dispatch:
+    inputs:
+      show:
+        description: NTS show URL slug (for example, the-nts-guide-to)
+        required: true
+        type: string
+        default: the-nts-guide-to
+
+permissions: {}
+
+jobs:
+  retrieve:
+    name: Collect and publish show data
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Collect episodes and tracklists
+        env:
+          SHOW_SLUG: ${{ inputs.show }}
+        run: |
+          set -euo pipefail
+          go run . -show "$SHOW_SLUG" -output-dir "$RUNNER_TEMP/nts-data"
+
+      - name: Force-push a clean orphan data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: "1"
+        run: |
+          set -euo pipefail
+          publish_dir="$(mktemp -d "$RUNNER_TEMP/retrieved-data.XXXXXX")"
+          cp -R "$RUNNER_TEMP/nts-data/." "$publish_dir/"
+          git -C "$publish_dir" init --quiet --initial-branch=retrieved-data
+          git -C "$publish_dir" config user.name "github-actions[bot]"
+          git -C "$publish_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$publish_dir" add --all
+          git -C "$publish_dir" commit --quiet -m "Update retrieved NTS data"
+          git -C "$publish_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          gh auth setup-git --hostname github.com
+          git -C "$publish_dir" push --force origin HEAD:refs/heads/retrieved-data
